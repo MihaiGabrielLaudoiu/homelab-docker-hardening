@@ -1,0 +1,10 @@
+# Real secrets and environment files never belong in Git
+*.env
+!.env.example
+secrets/
+.env
+
+# Local Compose backups and exports
+docker-compose*.bak*
+*.backup*
+*.old

@@ -1,0 +1,87 @@
+# Sanitized pattern from the homelab hardening notes.
+# Placeholders only: replace example values and keep real .env files outside Git.
+# Validate with: docker compose -f docker-compose.example.yml config
+
+networks:
+  app_network:
+    driver: bridge
+    internal: false
+  agents_net:
+    external: true          # owned by the agents stack; joined only where needed
+    name: example-agents-net
+
+services:
+  # 1. Single gateway to the Docker Engine API. Read-only by design.
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest   # pin a version tag in production
+    container_name: docker-socket-proxy
+    restart: unless-stopped
+    environment:
+      - LOG_LEVEL=warning
+      - CONTAINERS=1        # list/inspect containers
+      - IMAGES=1
+      - NETWORKS=1
+      - INFO=1
+      - STATS=1
+      - POST=0              # no create, exec, delete or start through the proxy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - app_network         # reachable only from the network its consumers share
+    # Known gap: add cap_drop/no-new-privileges/read_only here after testing.
+
+  # 2. Read-only consumer: talks to the proxy, never to the socket.
+  dashboard:
+    image: example/dashboard:1.0.0                # placeholder image
+    container_name: dashboard
+    restart: unless-stopped
+    depends_on:
+      - docker-socket-proxy
+    environment:
+      - DOCKER_HOST=tcp://docker-socket-proxy:2375
+    env_file:
+      - ./secrets/dashboard.env                   # mode 600, outside Git
+    ports:
+      - "127.0.0.1:8080:8080"                     # loopback only; reach via tunnel or overlay
+    networks:
+      - app_network
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    pids_limit: 200
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # 3. Stateful application on its own user and a stack-specific network.
+  app:
+    image: example/app:1.0.0                      # placeholder image
+    container_name: app
+    restart: unless-stopped
+    user: "1000:1000"
+    env_file:
+      - ./secrets/app.env
+    volumes:
+      - ./data/app:/data
+    networks:
+      - app_network
+      - agents_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
